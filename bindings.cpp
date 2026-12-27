@@ -1,7 +1,7 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
 #include <algorithm>
-#include "filter_runner.hpp"
+#include "ekf_runner.hpp"
 
 namespace py = pybind11;
 
