@@ -1,0 +1,5 @@
+build/
+*.exe
+*.pyd
+*.egg-info/
+.vscode/
