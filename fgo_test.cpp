@@ -6,31 +6,38 @@
 #include <gtsam/slam/BetweenFactor.h>
 #include <iostream>
 #include <gtsam/geometry/Point3.h>
+#include "helper.hpp"
+#include "fgo_factors.hpp"
 
 using gtsam::Point3;
 using gtsam::symbol_shorthand::X;   // X(0), X(1), ... name the positions
 
+gtsam::Vector9 x0 = gtsam::Vector9::Zero();
+gtsam::Matrix99 P0 = gtsam::Matrix99::Identity() * 0.01;
 
+ImuConfig imu{0.1, 0.1};
+SensorConfig baro{0.1, 0.1, 6.63, 9};
+SensorConfig range{0.1, 0.1, 6.63, 10};
+SensorConfig azim{0.75 * kDegToRad, 0.1 * kDegToRad, 6.63, 11};
+SensorConfig elev{1.5 * kDegToRad, 0.1 * kDegToRad, 6.63, 12};
+Point3 antenna_ned{0, 0, -0.20};
+nav::FgoConfig fgo_config{imu, baro, range, azim, elev, antenna_ned};
 
-
-
-
+const Point3 delta_v{0.1, 0, 0};
+const Point3 delta_p{0.005, 0, 0};
 
 int main() {
-    const auto noise = gtsam::noiseModel::Isotropic::Sigma(3, 0.1);
 
-    // The facts
-    gtsam::NonlinearFactorGraph graph;
-    graph.emplace_shared<gtsam::PriorFactor<Point3>>(X(0), Point3(0.0, 0, 0), noise);
-    graph.emplace_shared<gtsam::BetweenFactor<Point3>>(X(0), X(1), Point3(1.0, 0, 0), noise);
-    graph.emplace_shared<gtsam::PriorFactor<Point3>>(X(1), Point3(1.3, 0, 0), noise);
+    nav::Smoother fgo{x0, P0, fgo_config};
 
-    // A rough first guess
-    gtsam::Values guess;
-    guess.insert(X(0), Point3(0, 0, 0));
-    guess.insert(X(1), Point3(0, 0, 0));
+    for (int i{0}; i <= 10; i++){
+        fgo.advance_grid(0.1, delta_p, delta_v);
+    }
 
-    const gtsam::Values result = gtsam::LevenbergMarquardtOptimizer(graph, guess).optimize();
-    std::cout << "x0 north: " << result.at<Point3>(X(0)).x() << "\n"
-              << "x1 north: " << result.at<Point3>(X(1)).x() << "\n";
+    const gtsam::Values result = fgo.solve();
+
+    for (int i{0}; i <= 10; i++) {
+        const auto state = result.at<gtsam::Vector9>(X(i));
+        std::cout << "x" << i << " north: " << state[0] << "  speed: " << state[3] << "\n";
+    }
 }

@@ -17,6 +17,10 @@
 enum class SensorType : std::int32_t {Imu = 0, Baro = 1, Range = 2, Azimuth = 3, Elevation = 4};
 enum class Status : std::int32_t {NotUsed = 0, Accepted = 1, Skipped = 2};
 
+
+
+
+
 class RangeFactor : public gtsam::NoiseModelFactorN<gtsam::Point3> {
     using Base = gtsam::NoiseModelFactorN<gtsam::Point3>;
     double z_range_;

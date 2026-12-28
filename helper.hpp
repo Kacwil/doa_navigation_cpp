@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <Eigen/Dense>
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
@@ -8,4 +9,55 @@ inline double wrap_pi(double angle) {
     return std::remainder(angle, 2.0 * kPi);   // result in [-pi, pi]
 }
 
+struct ImuConfig {
+    double sigma;     // measurement noise std dev
+    double bias_rw;   // bias random walk [m/sqrt(s)], 0 = constant
+};
 
+struct SensorConfig {
+    // Azimuth and elevation treated as separate sensors. IMU has own struct (see above).
+    double sigma;     // measurement noise std dev
+    double bias_rw;   // bias random walk [m/sqrt(s)], 0 = constant
+    double gate;      // NIS threshold, must match the sensor's M
+    int bias_idx;
+    double init_bias = 0.001;
+    double init_sigma = 0.001;
+
+    Eigen::Matrix<double, 1, 1> R() const {
+        return Eigen::Matrix<double, 1, 1>{sigma * sigma};
+    }
+};
+
+namespace Kinematics {
+    // Kinematic model used for both EKFs and FGOs.
+    
+    inline Eigen::Matrix<double, 9, 9> get_F(double dt) {
+        // Kinematic process matrix [pos, vel, accel_bias]
+
+        Eigen::Matrix<double, 9, 9> F = Eigen::Matrix<double, 9, 9>::Identity();
+        const Eigen::Matrix3d I3 = Eigen::Matrix3d::Identity();
+
+        F.block<3,3>(0,3) = I3 * dt;
+        F.block<3,3>(0,6) = -0.5 * I3 * dt * dt;
+        F.block<3,3>(3,6) = -I3 * dt;
+        return F;
+    }
+
+    inline Eigen::Matrix<double, 9, 3> get_G(double dt) {
+        Eigen::Matrix<double, 9, 3> G = Eigen::Matrix<double, 9, 3>::Zero();
+        G.block<3,3>(0,0) = Eigen::Matrix<double, 3, 3>::Identity() * 0.5 * dt* dt;
+        G.block<3,3>(3,0) = Eigen::Matrix<double, 3, 3>::Identity() * dt;
+        return G;
+    }
+
+    inline Eigen::Matrix<double, 9, 9> get_Q(double dt, ImuConfig imu) {
+
+        const Eigen::Matrix<double, 3, 3> Q_process = Eigen::Matrix<double, 3, 3>::Identity() * imu.sigma * imu.sigma;
+        const Eigen::Matrix<double, 9, 3> G = get_G(dt);
+        
+        Eigen::Matrix<double, 9, 9> Q = G * Q_process * G.transpose();
+        Q.block<3,3>(6,6) += imu.bias_rw * imu.bias_rw * dt * Eigen::Matrix3d::Identity();
+
+        return Q;
+    }
+}

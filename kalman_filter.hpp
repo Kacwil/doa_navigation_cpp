@@ -7,49 +7,6 @@ constexpr int N = 13;
 using StateVec = Eigen::Matrix<double, N, 1>;
 using StateMat = Eigen::Matrix<double, N, N>;
 
-Eigen::Matrix<double, 9, 9> get_F(double dt) {
-    // Kinematic process matrix [pos, vel, accel_bias]
-
-    Eigen::Matrix<double, 9, 9> F = Eigen::Matrix<double, 9, 9>::Identity();
-    const Eigen::Matrix3d I3 = Eigen::Matrix3d::Identity();
-
-    F.block<3,3>(0,3) = I3 * dt;
-    F.block<3,3>(0,6) = -0.5 * I3 * dt * dt;
-    F.block<3,3>(3,6) = -I3 * dt;
-    return F;
-}
-
-Eigen::Matrix<double, 9, 3> get_G(double dt) {
-    Eigen::Matrix<double, 9, 3> G = Eigen::Matrix<double, 9, 3>::Zero();
-    G.block<3,3>(0,0) = Eigen::Matrix<double, 3, 3>::Identity() * 0.5 * dt* dt;
-    G.block<3,3>(3,0) = Eigen::Matrix<double, 3, 3>::Identity() * dt;
-    return G;
-}
-
-Eigen::Matrix<double, 9, 9> get_Q(double dt, double sigma_imu_mps2, double rw_imu_sqrt_s) {
-
-    const Eigen::Matrix<double, 3, 3> Q_process = Eigen::Matrix<double, 3, 3>::Identity() * sigma_imu_mps2 * sigma_imu_mps2;
-    const Eigen::Matrix<double, 9, 3> G = get_G(dt);
-    
-    Eigen::Matrix<double, 9, 9> Q = G * Q_process * G.transpose();
-    Q.block<3,3>(6,6) += rw_imu_sqrt_s * rw_imu_sqrt_s * dt * Eigen::Matrix3d::Identity();
-
-    return Q;
-}
-
-struct SensorConfig {
-    // Azimuth and elevation treated as separate sensors.
-    double sigma;     // measurement noise std dev
-    double bias_rw;   // bias random walk [m/sqrt(s)], 0 = constant
-    double gate;      // NIS threshold, must match the sensor's M
-    int bias_idx;
-
-    Eigen::Matrix<double, 1, 1> R() const {
-        return Eigen::Matrix<double, 1, 1>{sigma * sigma};
-    }
-};
-
-
 struct UpdateResult {
     bool success = false;
     double NIS = 0.0; 
@@ -74,9 +31,7 @@ struct KalmanFilter {
 
     Eigen::Vector3d antenna_position_NED = Eigen::Vector3d(0.0, 0.0, -0.20);
 
-    double imu_sigma = 0.1;
-    double imu_bias_rw = 0.1; 
-
+    ImuConfig sensor_imu{0.1, 0.1};
     SensorConfig sensor_baro{0.1, 0.1, 6.63, 9};
     SensorConfig sensor_range{0.1, 0.1, 6.63, 10};
     SensorConfig sensor_azim{0.75 * kDegToRad, 0.1 * kDegToRad, 6.63, 11};
@@ -86,8 +41,8 @@ struct KalmanFilter {
         StateMat F = StateMat::Identity();
         StateMat Q = StateMat::Zero();
 
-        F.block<9,9>(0,0) = get_F(dt);
-        Q.block<9,9>(0,0) = get_Q(dt, imu_sigma, imu_bias_rw);
+        F.block<9,9>(0,0) = Kinematics::get_F(dt);
+        Q.block<9,9>(0,0) = Kinematics::get_Q(dt, sensor_imu);
 
         // Add rw bias uncertainty. For IMU this is handled inside of get_Q.
         for (const SensorConfig& s : {sensor_baro, sensor_range, sensor_azim, sensor_elev}) {
@@ -95,7 +50,7 @@ struct KalmanFilter {
         }
         
         x = F * x;
-        x.head<9>() += get_G(dt) * acc;
+        x.head<9>() += Kinematics::get_G(dt) * acc;
         P = F * P * F.transpose() + Q;
     }
 

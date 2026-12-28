@@ -6,8 +6,9 @@
 #include <gtsam/nonlinear/Values.h>
 #include <gtsam/slam/BetweenFactor.h>
 #include <gtsam/geometry/Point3.h>
-#include <gtsam/nonlinear/CustomFactor.h>
+
 #include "helper.hpp"
+#include <cmath>
 #include <algorithm>
 
 namespace fgo_factors {
@@ -131,3 +132,116 @@ namespace fgo_factors {
             }
     };
 }
+
+namespace nav {
+
+    using Key = gtsam::Key;
+    using Vec3 = gtsam::Vector3;
+    using Vec9 = gtsam::Vector9;
+    using Mat9 = Eigen::Matrix<double, 9, 9>;
+    using NoiseModel = gtsam::SharedNoiseModel;
+
+    using gtsam::symbol_shorthand::X;   // X(0), X(1), ... The states [position, velocity, bias] \in 9.
+    using gtsam::symbol_shorthand::R;   // rangefinder bias
+    using gtsam::symbol_shorthand::B;   // barometer bias
+    using gtsam::symbol_shorthand::A;   // azimuth bias
+    using gtsam::symbol_shorthand::E;   // elevation bias
+
+    enum class SensorType : std::int32_t {Imu = 0, Baro = 1, Range = 2, Azimuth = 3, Elevation = 4};
+    enum class Status : std::int32_t {NotUsed = 0, Accepted = 1, Gated = 2, Skipped = 3};
+
+    struct FgoConfig {
+        ImuConfig imu;
+        SensorConfig baro, range, azim, elev;
+        Vec3 antenna_ned;
+    };
+
+    class Smoother {
+
+        public:
+            
+            Smoother(Vec9& x0, Mat9& P0, const FgoConfig& config) : config_(config) {
+                const auto prior_noise = gtsam::noiseModel::Gaussian::Covariance(P0);
+
+                graph.emplace_shared<gtsam::PriorFactor<Vec9>>(X(0), x0, prior_noise);
+                guess.insert(X(0), x0);  
+
+                start_bias(B(0), config.baro);
+                start_bias(R(0), config.range);
+                start_bias(A(0), config.azim);
+                start_bias(E(0), config.elev);                
+            }
+
+            void advance_grid(double dt, const Vec3& delta_p, const Vec3& delta_v) {
+
+                const auto F = Kinematics::get_F(dt);
+
+                // Ensure Q is invertible by adding a small noise on position:
+                auto Q = Kinematics::get_Q(dt, config_.imu);
+                Q.block<3,3>(0,0) += 0.05 * 0.05 * dt * Eigen::Matrix3d::Identity();
+                const auto imu_noise = gtsam::noiseModel::Gaussian::Covariance(Q);
+
+                Vec9 u = Vec9::Zero();
+                u.head<3>() = delta_p;
+                u.segment<3>(3) = delta_v;
+
+                graph.emplace_shared<fgo_factors::ImuFactor>(X(current_idx), X(current_idx + 1), F, u, imu_noise);
+                const Vec9 previous = guess.at<Vec9>(X(current_idx));
+                guess.insert(X(current_idx + 1), Vec9(F * previous + u));
+
+                advance_bias(B(current_idx), B(current_idx + 1), config_.baro, dt);
+                advance_bias(R(current_idx), R(current_idx + 1), config_.range, dt);
+                advance_bias(A(current_idx), A(current_idx + 1), config_.azim, dt);
+                advance_bias(E(current_idx), E(current_idx + 1), config_.elev, dt);
+
+                current_idx += 1;
+            }
+
+            void apply_measurements_to_grid(double baro, double range, double azim, double elev) {
+
+                // A non-existant measurement is NaN.
+                if (std::isfinite(baro)) {
+                    graph.emplace_shared<fgo_factors::BaroFactor>(X(current_idx), B(current_idx), baro, baro_noise);
+                }
+                if (std::isfinite(range)) {
+                    graph.emplace_shared<fgo_factors::RangeFactor>(X(current_idx), R(current_idx), range, config_.antenna_ned, range_noise);
+                }
+                if (std::isfinite(azim)) {
+                    graph.emplace_shared<fgo_factors::AzimuthFactor>(X(current_idx), A(current_idx), azim, config_.antenna_ned, azim_noise);
+                }
+                if (std::isfinite(elev)) {
+                    graph.emplace_shared<fgo_factors::ElevationFactor>(X(current_idx), E(current_idx), elev, config_.antenna_ned, elev_noise);
+                }
+            }
+
+            gtsam::Values solve() {
+                return gtsam::LevenbergMarquardtOptimizer(graph, guess).optimize();
+            }
+
+        private:
+            FgoConfig config_;
+
+            gtsam::NonlinearFactorGraph graph;
+            gtsam::Values guess;
+            int current_idx = 0;
+
+            const gtsam::SharedNoiseModel baro_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.baro.sigma);
+            const gtsam::SharedNoiseModel range_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.range.sigma);
+            const gtsam::SharedNoiseModel azim_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.azim.sigma);
+            const gtsam::SharedNoiseModel elev_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.elev.sigma);
+
+            void start_bias(gtsam::Key key, const SensorConfig& sensor) {
+                const auto noise = gtsam::noiseModel::Isotropic::Sigma(1, sensor.init_sigma);
+                graph.emplace_shared<gtsam::PriorFactor<double>>(key, sensor.init_bias, noise);
+                guess.insert(key, sensor.init_bias);
+            }
+
+            void advance_bias(gtsam::Key key, gtsam::Key next_key, const SensorConfig& sensor, double dt) {
+                const auto walk = gtsam::noiseModel::Isotropic::Sigma(1, sensor.bias_rw * std::sqrt(dt));
+                graph.emplace_shared<gtsam::BetweenFactor<double>>(key, next_key, 0.0, walk);
+                guess.insert(next_key, sensor.init_bias);
+            }
+
+    };
+}
+
