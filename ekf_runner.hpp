@@ -12,6 +12,13 @@ class EkfRunner {
 
         KalmanFilter kf;
 
+        EkfRunner(
+            const ImuConfig& imu, 
+            const SensorConfig& baro, 
+            const SensorConfig& range, 
+            const SensorConfig& azim, 
+            const SensorConfig& elev) : kf{imu, baro, range, azim, elev} {}
+
         Status step(std::int64_t t_us, SensorType type, const double* values, bool valid, double& nis) {
             nis = std::numeric_limits<double>::quiet_NaN();
 

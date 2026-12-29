@@ -10,8 +10,10 @@ inline double wrap_pi(double angle) {
 }
 
 struct ImuConfig {
-    double sigma;     // measurement noise std dev
-    double bias_rw;   // bias random walk [m/sqrt(s)], 0 = constant
+    double sigma = 0.0;       // measurement noise std dev
+    double bias_rw = 0.0;     // bias random walk, 0 = constant
+    double init_sigma = 0.0;
+    Eigen::Vector3d init_bias = Eigen::Vector3d::Zero();
 };
 
 struct SensorConfig {

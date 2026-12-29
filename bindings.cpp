@@ -1,8 +1,10 @@
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
+#include <pybind11/eigen.h>
 #include <algorithm>
 #include "ekf_runner.hpp"
 #include "fgo_factors.hpp"
+
 
 namespace py = pybind11;
 
@@ -16,8 +18,18 @@ py::dict run_ekf(
     Array<bool> valids,    
     Array<double> x0,
     Array<double> P0,
-    Array<double> antenna_ned
+    Array<double> antenna_ned,
+    const ImuConfig& imu_config,
+    SensorConfig& baro_config,
+    SensorConfig& range_config,
+    SensorConfig& azim_config,
+    SensorConfig& elev_config
 ) {
+
+    baro_config.bias_idx = 9;
+    range_config.bias_idx = 10;
+    azim_config.bias_idx = 11;
+    elev_config.bias_idx = 12;
 
     const py::ssize_t K = t_us.shape(0);   // number of events
     const py::ssize_t n = 13;               // number of EKF states
@@ -34,7 +46,7 @@ py::dict run_ekf(
     py::array_t<double> x({K, n});
     py::array_t<double> P({K, n, n});
 
-    EkfRunner runner;
+    EkfRunner runner{imu_config, baro_config, range_config, azim_config, elev_config};
 
     // Eigen::Map doesn't copy:
     runner.kf.antenna_position_NED = Eigen::Map<const Eigen::Vector3d>(antenna_ned.data());
@@ -66,7 +78,14 @@ py::dict run_smoother(
     Array<double> baro,          // (n,)
     Array<double> range,         // (n,)
     Array<double> doa,           // (n, 2)    azimuth, elevation
-    Array<double> x0, Array<double> P0, Array<double> antenna_ned) 
+    Array<double> x0, 
+    Array<double> P0, 
+    Array<double> antenna_ned,
+    const ImuConfig& imu_config,
+    const SensorConfig& baro_config,
+    const SensorConfig& range_config,
+    const SensorConfig& azim_config,
+    const SensorConfig& elev_config) 
     {
 
     const py::ssize_t K = time_s.shape(0);   // number of events
@@ -122,10 +141,26 @@ py::dict run_smoother(
 }
 
 PYBIND11_MODULE(nav_cpp, m) {
+
+    py::class_<SensorConfig>(m, "SensorConfig")
+        .def(py::init<>())
+        .def_readwrite("sigma", &SensorConfig::sigma)
+        .def_readwrite("bias_rw", &SensorConfig::bias_rw)
+        .def_readwrite("gate", &SensorConfig::gate)
+        .def_readwrite("init_bias", &SensorConfig::init_bias)
+        .def_readwrite("init_sigma", &SensorConfig::init_sigma);
+
+    py::class_<ImuConfig>(m, "ImuConfig")
+        .def(py::init<>())
+        .def_readwrite("sigma", &ImuConfig::sigma)
+        .def_readwrite("bias_rw", &ImuConfig::bias_rw);
+
     m.def("run_ekf", &run_ekf, py::arg("timestamps_us"), py::arg("sensor_types"), py::arg("values"),
           py::arg("valids"), py::arg("x0"), py::arg("P0"),
-          py::arg("antenna_ned"));
+          py::arg("antenna_ned"),
+          py::arg("imu"), py::arg("baro"), py::arg("range"), py::arg("azim"), py::arg("elev"));
 
     m.def("run_smoother", &run_smoother, py::arg("time_s"), py::arg("controls"), py::arg("baro"),
-          py::arg("range"), py::arg("doa"), py::arg("x0"), py::arg("P0"), py::arg("antenna_ned"));
+          py::arg("range"), py::arg("doa"), py::arg("x0"), py::arg("P0"), py::arg("antenna_ned"),
+            py::arg("imu"), py::arg("baro"), py::arg("range"), py::arg("azim"), py::arg("elev"));
 }

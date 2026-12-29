@@ -31,21 +31,27 @@ struct KalmanFilter {
 
     Eigen::Vector3d antenna_position_NED = Eigen::Vector3d(0.0, 0.0, -0.20);
 
-    ImuConfig sensor_imu{0.1, 0.1};
-    SensorConfig sensor_baro{0.1, 0.1, 6.63, 9};
-    SensorConfig sensor_range{0.1, 0.1, 6.63, 10};
-    SensorConfig sensor_azim{0.75 * kDegToRad, 0.1 * kDegToRad, 6.63, 11};
-    SensorConfig sensor_elev{1.5 * kDegToRad, 0.1 * kDegToRad, 6.63, 12};
+    KalmanFilter(
+        const ImuConfig& imu, 
+        const SensorConfig& baro, 
+        const SensorConfig& range, 
+        const SensorConfig& azim, const 
+        SensorConfig& elev) :
+        sensor_imu_(imu), 
+        sensor_baro_(baro), 
+        sensor_range_(range), 
+        sensor_azim_(azim), 
+        sensor_elev_(elev) {}
 
     void predict(const Eigen::Vector3d& acc, double dt) {
         StateMat F = StateMat::Identity();
         StateMat Q = StateMat::Zero();
 
         F.block<9,9>(0,0) = Kinematics::get_F(dt);
-        Q.block<9,9>(0,0) = Kinematics::get_Q(dt, sensor_imu);
+        Q.block<9,9>(0,0) = Kinematics::get_Q(dt, sensor_imu_);
 
         // Add rw bias uncertainty. For IMU this is handled inside of get_Q.
-        for (const SensorConfig& s : {sensor_baro, sensor_range, sensor_azim, sensor_elev}) {
+        for (const SensorConfig& s : {sensor_baro_, sensor_range_, sensor_azim_, sensor_elev_}) {
             Q(s.bias_idx, s.bias_idx) = s.bias_rw * s.bias_rw * dt;
         }
         
@@ -55,13 +61,13 @@ struct KalmanFilter {
     }
 
     UpdateResult update_barometer(const double z_baro){
-        Eigen::Matrix<double, 1, 1> innovation(z_baro - (-x[2] + x[sensor_baro.bias_idx]));
+        Eigen::Matrix<double, 1, 1> innovation(z_baro - (-x[2] + x[sensor_baro_.bias_idx]));
         Eigen::Matrix<double, 1, N> H = Eigen::Matrix<double, 1, N>::Zero();
     
         H[2] = -1;
-        H[sensor_baro.bias_idx] = 1;
+        H[sensor_baro_.bias_idx] = 1;
 
-        return update<1>(innovation, H, sensor_baro);
+        return update<1>(innovation, H, sensor_baro_);
     }
 
     UpdateResult update_rangefinder(const double z_range){
@@ -70,13 +76,13 @@ struct KalmanFilter {
 
         if (slant_range < 0.1) {return UpdateResult{};}
 
-        Eigen::Matrix<double, 1, 1> innovation(z_range - (slant_range + x[sensor_range.bias_idx]));
+        Eigen::Matrix<double, 1, 1> innovation(z_range - (slant_range + x[sensor_range_.bias_idx]));
         Eigen::Matrix<double, 1, N> H = Eigen::Matrix<double, 1, N>::Zero();
 
-        H[sensor_range.bias_idx] = 1;
+        H[sensor_range_.bias_idx] = 1;
         H.block<1,3>(0,0) = rel_position.transpose() / slant_range;
 
-        return update<1>(innovation, H, sensor_range);
+        return update<1>(innovation, H, sensor_range_);
     }
 
     UpdateResult update_azimuth(const double z_azimuth_deg) {
@@ -85,15 +91,15 @@ struct KalmanFilter {
 
         if (horiz_sq < (0.1*0.1)) {return UpdateResult{};}
 
-        const double predicted = std::atan2(rel_position[1], rel_position[0]) + x[sensor_azim.bias_idx];
+        const double predicted = std::atan2(rel_position[1], rel_position[0]) + x[sensor_azim_.bias_idx];
         const Eigen::Matrix<double, 1, 1> innovation(wrap_pi(z_azimuth_deg * kDegToRad - predicted));
 
         Eigen::Matrix<double, 1, N> H = Eigen::Matrix<double, 1, N>::Zero();
         H(0, 0) = -rel_position[1]  / horiz_sq;
         H(0, 1) =  rel_position[0] / horiz_sq;
-        H(0, sensor_azim.bias_idx) = 1.0;
+        H(0, sensor_azim_.bias_idx) = 1.0;
 
-        return update<1>(innovation, H, sensor_azim);
+        return update<1>(innovation, H, sensor_azim_);
     }
 
     UpdateResult update_elevation(const double z_elevation_deg) {
@@ -102,7 +108,7 @@ struct KalmanFilter {
         if (horiz < 0.1) {return UpdateResult{};}
 
         const double slant_sq = rel_position.squaredNorm();
-        const double predicted = std::atan2(-rel_position[2], horiz) + x[sensor_elev.bias_idx];
+        const double predicted = std::atan2(-rel_position[2], horiz) + x[sensor_elev_.bias_idx];
         const Eigen::Matrix<double, 1, 1> innovation(z_elevation_deg * kDegToRad - predicted);
 
         Eigen::Matrix<double, 1, N> H = Eigen::Matrix<double, 1, N>::Zero();
@@ -110,12 +116,19 @@ struct KalmanFilter {
         H(0, 0) = (rel_position[2]*rel_position[0]) / (horiz * slant_sq);
         H(0, 1) = (rel_position[2]*rel_position[1]) / (horiz * slant_sq);
         H(0, 2) = -(horiz) / (slant_sq);
-        H(0, sensor_elev.bias_idx) = 1.0;
+        H(0, sensor_elev_.bias_idx) = 1.0;
 
-        return update<1>(innovation, H, sensor_elev);
+        return update<1>(innovation, H, sensor_elev_);
     }
 
     private:
+
+        const ImuConfig sensor_imu_;
+        const SensorConfig sensor_baro_;
+        const SensorConfig sensor_range_;
+        const SensorConfig sensor_azim_;
+        const SensorConfig sensor_elev_;
+
         // M = measurement dimension
         template <int M>
         UpdateResult update(const Eigen::Matrix<double, M, 1>& innovation, 
