@@ -160,7 +160,7 @@ namespace nav {
 
         public:
             
-            Smoother(Vec9& x0, Mat9& P0, const FgoConfig& config) : config_(config) {
+            Smoother(const Vec9& x0, const Mat9& P0, const FgoConfig& config) : config_(config) {
                 const auto prior_noise = gtsam::noiseModel::Gaussian::Covariance(P0);
 
                 graph.emplace_shared<gtsam::PriorFactor<Vec9>>(X(0), x0, prior_noise);

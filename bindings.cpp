@@ -2,6 +2,7 @@
 #include <pybind11/pybind11.h>
 #include <algorithm>
 #include "ekf_runner.hpp"
+#include "fgo_factors.hpp"
 
 namespace py = pybind11;
 
@@ -19,7 +20,7 @@ py::dict run_ekf(
 ) {
 
     const py::ssize_t K = t_us.shape(0);   // number of events
-    const py::ssize_t n = N;               // number of states (13)
+    const py::ssize_t n = 13;               // number of EKF states
 
     // boring checks.
     if (t_us.ndim() != 1) {throw std::invalid_argument("timestamps must be 1D");}
@@ -51,8 +52,80 @@ py::dict run_ekf(
     return out;
 }
 
-PYBIND11_MODULE(ekf_cpp, m) {
+
+using gtsam::symbol_shorthand::X;
+using gtsam::symbol_shorthand::B;
+using gtsam::symbol_shorthand::R;
+using gtsam::symbol_shorthand::A;
+using gtsam::symbol_shorthand::E;
+
+
+py::dict run_smoother(
+    Array<double> time_s,        // (n,)
+    Array<double> controls,      // (n-1, 6)  delta p, delta v
+    Array<double> baro,          // (n,)
+    Array<double> range,         // (n,)
+    Array<double> doa,           // (n, 2)    azimuth, elevation
+    Array<double> x0, Array<double> P0, Array<double> antenna_ned) 
+    {
+
+    const py::ssize_t K = time_s.shape(0);   // number of events
+    const py::ssize_t n = 9;                 // number of FGO states (9)
+    const py::ssize_t num_biases = 4;   // baro, range, azimuth, elevation
+
+    // Boring checks
+    if (time_s.ndim() != 1) throw std::invalid_argument("time_s must be 1D");
+    if (controls.ndim() != 2 || controls.shape(0) != K - 1 || controls.shape(1) != 6)
+        throw std::invalid_argument("expected controls (n-1, 6)");
+
+    const gtsam::Vector9 x_start  = Eigen::Map<const gtsam::Vector9>(x0.data());
+    const gtsam::Matrix99 P_start = Eigen::Map<const gtsam::Matrix99>(P0.data());
+    const gtsam::Vector3 antenna  = Eigen::Map<const gtsam::Vector3>(antenna_ned.data());
+
+    const ImuConfig imu{0.1, 0.1};
+    const SensorConfig baro_cfg{0.1, 0.01, 6.63, 9, 0.0, 0.5};
+    const SensorConfig range_cfg{0.1, 0.01, 6.63, 10, 0.0, 0.3};
+    const SensorConfig azim_cfg{0.75 * kDegToRad, 0.1 * kDegToRad, 6.63, 11, 0.0, 0.5 * kDegToRad};
+    const SensorConfig elev_cfg{1.5 * kDegToRad, 0.1 * kDegToRad, 6.63, 12, 0.0, 0.5 * kDegToRad};
+    const nav::FgoConfig config{imu, baro_cfg, range_cfg, azim_cfg, elev_cfg, antenna};
+
+    nav::Smoother smoother{x_start, P_start, config};
+
+    for (py::ssize_t k = 0; k < K; k++) {
+        if (k > 0) {
+            const double dt = time_s.at(k) - time_s.at(k-1);
+            const gtsam::Vector3 delta_p = Eigen::Map<const gtsam::Vector3>(controls.data(k-1, 0));
+            const gtsam::Vector3 delta_v = Eigen::Map<const gtsam::Vector3>(controls.data(k-1, 3));
+            smoother.advance_grid(dt, delta_p, delta_v);
+        }
+        smoother.apply_measurements_to_grid(baro.at(k), range.at(k), doa.at(k, 0), doa.at(k, 1));
+    }
+
+    gtsam::Values result = smoother.solve();
+
+    py::array_t<double> x({K, n});
+    py::array_t<double> biases({K, num_biases});
+
+    for (py::ssize_t k = 0; k < K; k++) {
+        const gtsam::Vector9 state = result.at<gtsam::Vector9>(X(k));
+        std::copy_n(state.data(), n, x.mutable_data(k, 0));
+
+        biases.mutable_at(k, 0) = result.at<double>(B(k));
+        biases.mutable_at(k, 1) = result.at<double>(R(k));
+        biases.mutable_at(k, 2) = result.at<double>(A(k));
+        biases.mutable_at(k, 3) = result.at<double>(E(k));
+    }
+    
+    py::dict out;
+    out["states"] = x; out["biases"] = biases;
+    return out;
+}
+
+PYBIND11_MODULE(nav_cpp, m) {
     m.def("run_ekf", &run_ekf, py::arg("timestamps_us"), py::arg("sensor_types"), py::arg("values"),
           py::arg("valids"), py::arg("x0"), py::arg("P0"),
           py::arg("antenna_ned"));
+
+    m.def("run_smoother", &run_smoother, py::arg("time_s"), py::arg("controls"), py::arg("baro"),
+          py::arg("range"), py::arg("doa"), py::arg("x0"), py::arg("P0"), py::arg("antenna_ned"));
 }

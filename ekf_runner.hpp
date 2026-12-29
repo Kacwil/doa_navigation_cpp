@@ -52,5 +52,4 @@ class EkfRunner {
         bool has_started = false;
         std::int64_t last_t_us_ = 0;
         Eigen::Vector3d acc_ = Eigen::Vector3d::Zero();
-
 };

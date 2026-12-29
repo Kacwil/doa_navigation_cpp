@@ -16,12 +16,12 @@ struct ImuConfig {
 
 struct SensorConfig {
     // Azimuth and elevation treated as separate sensors. IMU has own struct (see above).
-    double sigma;     // measurement noise std dev
-    double bias_rw;   // bias random walk [m/sqrt(s)], 0 = constant
-    double gate;      // NIS threshold, must match the sensor's M
+    double sigma =      0.01;      // measurement noise std dev
+    double bias_rw =    0.001;      // bias random walk [m/sqrt(s)], 0 = constant
+    double gate =       10.0;       // NIS threshold, must match the sensor's M
     int bias_idx;
-    double init_bias = 0.001;
-    double init_sigma = 0.001;
+    double init_bias =  0.0;
+    double init_sigma = 0.01;
 
     Eigen::Matrix<double, 1, 1> R() const {
         return Eigen::Matrix<double, 1, 1>{sigma * sigma};
