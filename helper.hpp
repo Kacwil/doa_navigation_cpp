@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <Eigen/Dense>
+#include <algorithm>
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
@@ -27,6 +28,20 @@ struct SensorConfig {
 
     Eigen::Matrix<double, 1, 1> R() const {
         return Eigen::Matrix<double, 1, 1>{sigma * sigma};
+    }
+};
+
+struct RangeConfig : SensorConfig {
+    double max_range = 200.0;
+    double sigma_range_factor = 3.0;
+
+    double get_sigma_at_range(double range) const {
+        return sigma * (1.0 + sigma_range_factor * std::min(range / max_range, 1.0));
+    }
+
+    Eigen::Matrix<double, 1, 1> R(double range) const {
+        const double s = get_sigma_at_range(range);
+        return Eigen::Matrix<double, 1, 1>{s * s};
     }
 };
 

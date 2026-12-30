@@ -15,7 +15,7 @@ class EkfRunner {
         EkfRunner(
             const ImuConfig& imu, 
             const SensorConfig& baro, 
-            const SensorConfig& range, 
+            const RangeConfig& range, 
             const SensorConfig& azim, 
             const SensorConfig& elev) : kf{imu, baro, range, azim, elev} {}
 

@@ -1,3 +1,4 @@
+#pragma once
 #include <Eigen/Dense>
 #include <iostream>
 #include <cmath>
@@ -34,12 +35,13 @@ struct KalmanFilter {
     KalmanFilter(
         const ImuConfig& imu, 
         const SensorConfig& baro, 
-        const SensorConfig& range, 
-        const SensorConfig& azim, const 
-        SensorConfig& elev) :
+        const RangeConfig& range, 
+        const SensorConfig& azim, 
+        const SensorConfig& elev) :
         sensor_imu_(imu), 
         sensor_baro_(baro), 
         sensor_range_(range), 
+        sensor_range_slice(range), 
         sensor_azim_(azim), 
         sensor_elev_(elev) {}
 
@@ -51,7 +53,7 @@ struct KalmanFilter {
         Q.block<9,9>(0,0) = Kinematics::get_Q(dt, sensor_imu_);
 
         // Add rw bias uncertainty. For IMU this is handled inside of get_Q.
-        for (const SensorConfig& s : {sensor_baro_, sensor_range_, sensor_azim_, sensor_elev_}) {
+        for (const SensorConfig& s : {sensor_baro_, sensor_range_slice, sensor_azim_, sensor_elev_}) {
             Q(s.bias_idx, s.bias_idx) = s.bias_rw * s.bias_rw * dt;
         }
         
@@ -67,7 +69,7 @@ struct KalmanFilter {
         H[2] = -1;
         H[sensor_baro_.bias_idx] = 1;
 
-        return update<1>(innovation, H, sensor_baro_);
+        return update<1>(innovation, H, sensor_baro_.R(), sensor_baro_.gate);
     }
 
     UpdateResult update_rangefinder(const double z_range){
@@ -82,7 +84,7 @@ struct KalmanFilter {
         H[sensor_range_.bias_idx] = 1;
         H.block<1,3>(0,0) = rel_position.transpose() / slant_range;
 
-        return update<1>(innovation, H, sensor_range_);
+        return update<1>(innovation, H, sensor_range_.R(slant_range), sensor_range_.gate);
     }
 
     UpdateResult update_azimuth(const double z_azimuth_deg) {
@@ -99,7 +101,7 @@ struct KalmanFilter {
         H(0, 1) =  rel_position[0] / horiz_sq;
         H(0, sensor_azim_.bias_idx) = 1.0;
 
-        return update<1>(innovation, H, sensor_azim_);
+        return update<1>(innovation, H, sensor_azim_.R(), sensor_azim_.gate);
     }
 
     UpdateResult update_elevation(const double z_elevation_deg) {
@@ -118,24 +120,25 @@ struct KalmanFilter {
         H(0, 2) = -(horiz) / (slant_sq);
         H(0, sensor_elev_.bias_idx) = 1.0;
 
-        return update<1>(innovation, H, sensor_elev_);
+        return update<1>(innovation, H, sensor_elev_.R(), sensor_elev_.gate);
     }
 
     private:
 
         const ImuConfig sensor_imu_;
         const SensorConfig sensor_baro_;
-        const SensorConfig sensor_range_;
+        const RangeConfig sensor_range_;
+        const SensorConfig sensor_range_slice;
         const SensorConfig sensor_azim_;
         const SensorConfig sensor_elev_;
 
         // M = measurement dimension
         template <int M>
-        UpdateResult update(const Eigen::Matrix<double, M, 1>& innovation, 
+        UpdateResult update(const Eigen::Matrix<double, M, 1>& innovation,
                             const Eigen::Matrix<double, M, N>& H,
-                            const SensorConfig sensor) {
+                            const Eigen::Matrix<double, M, M>& R,
+                            double gate) {
 
-            const Eigen::Matrix<double, M, M> R = sensor.R();
             const Eigen::Matrix<double, M, M> S = H * P * H.transpose() + R;
 
             const auto ldlt = S.ldlt();
@@ -145,7 +148,7 @@ struct KalmanFilter {
             result.innovation = innovation;
             result.NIS = nis;
             
-            if (!(nis <= sensor.gate)) {
+            if (!(nis <= gate)) {
                 return result;
             }
             

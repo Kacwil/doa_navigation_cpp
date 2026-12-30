@@ -21,11 +21,12 @@ py::dict run_ekf(
     Array<double> antenna_ned,
     const ImuConfig& imu_config,
     SensorConfig& baro_config,
-    SensorConfig& range_config,
+    RangeConfig& range_config,
     SensorConfig& azim_config,
     SensorConfig& elev_config
 ) {
 
+    // Hardcoded values for EKF
     baro_config.bias_idx = 9;
     range_config.bias_idx = 10;
     azim_config.bias_idx = 11;
@@ -83,7 +84,7 @@ py::dict run_smoother(
     Array<double> antenna_ned,
     const ImuConfig& imu_config,
     const SensorConfig& baro_config,
-    const SensorConfig& range_config,
+    const RangeConfig& range_config,
     const SensorConfig& azim_config,
     const SensorConfig& elev_config) 
     {
@@ -100,13 +101,7 @@ py::dict run_smoother(
     const gtsam::Vector9 x_start  = Eigen::Map<const gtsam::Vector9>(x0.data());
     const gtsam::Matrix99 P_start = Eigen::Map<const gtsam::Matrix99>(P0.data());
     const gtsam::Vector3 antenna  = Eigen::Map<const gtsam::Vector3>(antenna_ned.data());
-
-    const ImuConfig imu{0.1, 0.1};
-    const SensorConfig baro_cfg{0.1, 0.01, 6.63, 9, 0.0, 0.5};
-    const SensorConfig range_cfg{0.1, 0.01, 6.63, 10, 0.0, 0.3};
-    const SensorConfig azim_cfg{0.75 * kDegToRad, 0.1 * kDegToRad, 6.63, 11, 0.0, 0.5 * kDegToRad};
-    const SensorConfig elev_cfg{1.5 * kDegToRad, 0.1 * kDegToRad, 6.63, 12, 0.0, 0.5 * kDegToRad};
-    const nav::FgoConfig config{imu, baro_cfg, range_cfg, azim_cfg, elev_cfg, antenna};
+    const nav::FgoConfig config{imu_config, baro_config, range_config, azim_config, elev_config, antenna};
 
     nav::Smoother smoother{x_start, P_start, config};
 
@@ -155,6 +150,17 @@ PYBIND11_MODULE(nav_cpp, m) {
         .def_readwrite("sigma", &ImuConfig::sigma)
         .def_readwrite("bias_rw", &ImuConfig::bias_rw);
 
+
+    py::class_<RangeConfig>(m, "RangeConfig")
+        .def(py::init<>())
+        .def_readwrite("sigma", &RangeConfig::sigma)
+        .def_readwrite("bias_rw", &RangeConfig::bias_rw)
+        .def_readwrite("gate", &RangeConfig::gate)
+        .def_readwrite("init_bias", &RangeConfig::init_bias)
+        .def_readwrite("init_sigma", &RangeConfig::init_sigma)
+        .def_readwrite("max_range", &RangeConfig::max_range)
+        .def_readwrite("sigma_range_factor", &RangeConfig::sigma_range_factor);
+
     m.def("run_ekf", &run_ekf, py::arg("timestamps_us"), py::arg("sensor_types"), py::arg("values"),
           py::arg("valids"), py::arg("x0"), py::arg("P0"),
           py::arg("antenna_ned"),
@@ -162,5 +168,5 @@ PYBIND11_MODULE(nav_cpp, m) {
 
     m.def("run_smoother", &run_smoother, py::arg("time_s"), py::arg("controls"), py::arg("baro"),
           py::arg("range"), py::arg("doa"), py::arg("x0"), py::arg("P0"), py::arg("antenna_ned"),
-            py::arg("imu"), py::arg("baro"), py::arg("range"), py::arg("azim"), py::arg("elev"));
+            py::arg("imu_config"), py::arg("baro_config"), py::arg("range_config"), py::arg("azim_config"), py::arg("elev_config"));
 }

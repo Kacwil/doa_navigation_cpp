@@ -12,7 +12,7 @@ gtsam::Matrix99 P0 = gtsam::Matrix99::Identity() * 0.01;
 
 ImuConfig imu{0.1, 0.1};
 SensorConfig baro{0.1, 0.01, 6.63, 9, 0.0, 0.5};
-SensorConfig range{0.1, 0.01, 6.63, 10, 0.0, 0.3};
+RangeConfig range{0.1, 0.01, 6.63, 10, 0.0, 0.3};
 SensorConfig azim{0.75 * kDegToRad, 0.1 * kDegToRad, 6.63, 11};
 SensorConfig elev{1.5 * kDegToRad, 0.1 * kDegToRad, 6.63, 12};
 Vec3 antenna_ned{0, 0, -0.20};

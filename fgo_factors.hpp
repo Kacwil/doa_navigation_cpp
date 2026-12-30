@@ -152,7 +152,9 @@ namespace nav {
 
     struct FgoConfig {
         ImuConfig imu;
-        SensorConfig baro, range, azim, elev;
+        SensorConfig baro;
+        RangeConfig range;
+        SensorConfig azim, elev;
         Vec3 antenna_ned;
     };
 
@@ -204,7 +206,10 @@ namespace nav {
                     graph.emplace_shared<fgo_factors::BaroFactor>(X(current_idx), B(current_idx), baro, baro_noise);
                 }
                 if (std::isfinite(range)) {
-                    graph.emplace_shared<fgo_factors::RangeFactor>(X(current_idx), R(current_idx), range, config_.antenna_ned, range_noise);
+                    // Placeholder uses the measurement to determine noise (should use prediction or two-pass solution)
+                    const double sigma = config_.range.get_sigma_at_range(range);
+                    const auto noise = gtsam::noiseModel::Isotropic::Sigma(1, sigma);
+                    graph.emplace_shared<fgo_factors::RangeFactor>(X(current_idx), R(current_idx), range, config_.antenna_ned, noise);
                 }
                 if (std::isfinite(azim)) {
                     graph.emplace_shared<fgo_factors::AzimuthFactor>(X(current_idx), A(current_idx), azim, config_.antenna_ned, azim_noise);
@@ -226,9 +231,15 @@ namespace nav {
             int current_idx = 0;
 
             const gtsam::SharedNoiseModel baro_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.baro.sigma);
-            const gtsam::SharedNoiseModel range_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.range.sigma);
-            const gtsam::SharedNoiseModel azim_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.azim.sigma);
-            const gtsam::SharedNoiseModel elev_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.elev.sigma);
+
+            // Robust noise
+            const gtsam::SharedNoiseModel azim_noise = gtsam::noiseModel::Robust::Create(
+            gtsam::noiseModel::mEstimator::Cauchy::Create(2.0),
+            gtsam::noiseModel::Isotropic::Sigma(1, config_.azim.sigma));
+
+            const gtsam::SharedNoiseModel elev_noise = gtsam::noiseModel::Robust::Create(
+            gtsam::noiseModel::mEstimator::Cauchy::Create(2.0),
+            gtsam::noiseModel::Isotropic::Sigma(1, config_.elev.sigma));
 
             void start_bias(gtsam::Key key, const SensorConfig& sensor) {
                 const auto noise = gtsam::noiseModel::Isotropic::Sigma(1, sensor.init_sigma);
