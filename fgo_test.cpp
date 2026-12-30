@@ -2,6 +2,7 @@
 #include <gtsam/geometry/Point3.h>
 #include "helper.hpp"
 #include "fgo_factors.hpp"
+#include "fgo.hpp"
 
 using Vec3 = gtsam::Vector3;
 using gtsam::Point3;
@@ -26,12 +27,12 @@ constexpr int n = 100;
 
 int main() {
 
-    nav::Smoother fgo{x0, P0, fgo_config};
-    fgo.apply_measurements_to_grid(1.0, NAN, NAN, NAN);
+    nav::SmootherOffline fgo{x0, P0, fgo_config};
+    fgo.builder.apply_measurements_to_grid(1.0, NAN, NAN, NAN);
 
     for (int i{0}; i <= 10; i++){
-        fgo.advance_grid(0.1, delta_p, delta_v);
-        fgo.apply_measurements_to_grid(1.0, NAN, NAN, NAN);
+        fgo.builder.advance_grid(0.1, delta_p, delta_v);
+        fgo.builder.apply_measurements_to_grid(1.0, NAN, NAN, NAN);
     }
 
     const nav::SolveResult solve_result = fgo.solve();

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include "ekf_runner.hpp"
 #include "fgo_factors.hpp"
+#include "fgo.hpp"
 
 
 namespace py = pybind11;
@@ -103,16 +104,16 @@ py::dict run_smoother(
     const gtsam::Vector3 antenna  = Eigen::Map<const gtsam::Vector3>(antenna_ned.data());
     const nav::FgoConfig config{imu_config, baro_config, range_config, azim_config, elev_config, antenna};
 
-    nav::Smoother smoother{x_start, P_start, config};
+    nav::SmootherOffline smoother{x_start, P_start, config};
 
     for (py::ssize_t k = 0; k < K; k++) {
         if (k > 0) {
             const double dt = time_s.at(k) - time_s.at(k-1);
             const gtsam::Vector3 delta_p = Eigen::Map<const gtsam::Vector3>(controls.data(k-1, 0));
             const gtsam::Vector3 delta_v = Eigen::Map<const gtsam::Vector3>(controls.data(k-1, 3));
-            smoother.advance_grid(dt, delta_p, delta_v);
+            smoother.builder.advance_grid(dt, delta_p, delta_v);
         }
-        smoother.apply_measurements_to_grid(baro.at(k), range.at(k), doa.at(k, 0), doa.at(k, 1));
+        smoother.builder.apply_measurements_to_grid(baro.at(k), range.at(k), doa.at(k, 0), doa.at(k, 1));
     }
 
     const nav::SolveResult solve_result = smoother.solve();
@@ -127,12 +128,62 @@ py::dict run_smoother(
 
         biases.mutable_at(k, 0) = result.at<double>(B(nav::bias_index(baro_config, k)));
         biases.mutable_at(k, 1) = result.at<double>(R(nav::bias_index(range_config, k)));
-        biases.mutable_at(k, 0) = result.at<double>(A(nav::bias_index(azim_config, k)));
-        biases.mutable_at(k, 1) = result.at<double>(E(nav::bias_index(elev_config, k)));
+        biases.mutable_at(k, 2) = result.at<double>(A(nav::bias_index(azim_config, k)));
+        biases.mutable_at(k, 3) = result.at<double>(E(nav::bias_index(elev_config, k)));
     }
     
     py::dict out;
     out["states"] = x; out["biases"] = biases;
+    return out;
+}
+
+py::dict run_smoother_online(
+    Array<double> time_s,        // (n,)
+    Array<double> controls,      // (n-1, 6)  delta p, delta v
+    Array<double> baro,          // (n,)
+    Array<double> range,         // (n,)
+    Array<double> doa,           // (n, 2)    azimuth, elevation
+    Array<double> x0, 
+    Array<double> P0, 
+    Array<double> antenna_ned,
+    const ImuConfig& imu_config,
+    const SensorConfig& baro_config,
+    const RangeConfig& range_config,
+    const SensorConfig& azim_config,
+    const SensorConfig& elev_config) 
+    {
+
+    const py::ssize_t K = time_s.shape(0);   // number of events
+    const py::ssize_t n = 9;                 // number of FGO states (9)
+    const py::ssize_t num_biases = 4;   // baro, range, azimuth, elevation
+
+    // Boring checks
+    if (time_s.ndim() != 1) throw std::invalid_argument("time_s must be 1D");
+    if (controls.ndim() != 2 || controls.shape(0) != K - 1 || controls.shape(1) != 6)
+        throw std::invalid_argument("expected controls (n-1, 6)");
+
+    const gtsam::Vector9 x_start  = Eigen::Map<const gtsam::Vector9>(x0.data());
+    const gtsam::Matrix99 P_start = Eigen::Map<const gtsam::Matrix99>(P0.data());
+    const gtsam::Vector3 antenna  = Eigen::Map<const gtsam::Vector3>(antenna_ned.data());
+    const nav::FgoConfig config{imu_config, baro_config, range_config, azim_config, elev_config, antenna};
+
+    nav::SmootherOnline smoother{x_start, P_start, config};
+    py::array_t<double> x({K, n});
+
+    for (py::ssize_t k = 0; k < K; k++) {
+        if (k > 0) {
+            const double dt = time_s.at(k) - time_s.at(k-1);
+            const gtsam::Vector3 delta_p = Eigen::Map<const gtsam::Vector3>(controls.data(k-1, 0));
+            const gtsam::Vector3 delta_v = Eigen::Map<const gtsam::Vector3>(controls.data(k-1, 3));
+            smoother.builder.advance_grid(dt, delta_p, delta_v);
+        }
+        smoother.builder.apply_measurements_to_grid(baro.at(k), range.at(k), doa.at(k, 0), doa.at(k, 1));
+        const gtsam::Vector9 state = smoother.step();
+        std::copy_n(state.data(), n, x.mutable_data(k, 0));
+    }
+
+    py::dict out;
+    out["states"] = x;
     return out;
 }
 
@@ -168,6 +219,10 @@ PYBIND11_MODULE(nav_cpp, m) {
           py::arg("imu"), py::arg("baro"), py::arg("range"), py::arg("azim"), py::arg("elev"));
 
     m.def("run_smoother", &run_smoother, py::arg("time_s"), py::arg("controls"), py::arg("baro"),
+          py::arg("range"), py::arg("doa"), py::arg("x0"), py::arg("P0"), py::arg("antenna_ned"),
+            py::arg("imu_config"), py::arg("baro_config"), py::arg("range_config"), py::arg("azim_config"), py::arg("elev_config"));
+
+    m.def("run_isam2_online", &run_smoother_online, py::arg("time_s"), py::arg("controls"), py::arg("baro"),
           py::arg("range"), py::arg("doa"), py::arg("x0"), py::arg("P0"), py::arg("antenna_ned"),
             py::arg("imu_config"), py::arg("baro_config"), py::arg("range_config"), py::arg("azim_config"), py::arg("elev_config"));
 }
