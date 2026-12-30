@@ -3,7 +3,7 @@
 Estimates the position of a UAV during landing by combining an IMU with a barometer, a rangefinder and
 direction-of-arrival angles (azimuth and elevation) measured by an antenna array on the ground.
 
-I wrote this mainly to strengthen my C++. It is a port of the Python estimators from my master's thesis, which I used as
+I wrote this mainly to strengthen my C++. It is a port of the Python estimators from my as of yet unpublished master's thesis, which I used as
 the reference to check it against.
 
 There are three estimators, all callable from Python:
