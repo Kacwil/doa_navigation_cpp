@@ -115,7 +115,8 @@ py::dict run_smoother(
         smoother.apply_measurements_to_grid(baro.at(k), range.at(k), doa.at(k, 0), doa.at(k, 1));
     }
 
-    gtsam::Values result = smoother.solve();
+    const nav::SolveResult solve_result = smoother.solve();
+    const gtsam::Values& result = solve_result.values;
 
     py::array_t<double> x({K, n});
     py::array_t<double> biases({K, num_biases});
@@ -124,10 +125,10 @@ py::dict run_smoother(
         const gtsam::Vector9 state = result.at<gtsam::Vector9>(X(k));
         std::copy_n(state.data(), n, x.mutable_data(k, 0));
 
-        biases.mutable_at(k, 0) = result.at<double>(B(k));
-        biases.mutable_at(k, 1) = result.at<double>(R(k));
-        biases.mutable_at(k, 2) = result.at<double>(A(k));
-        biases.mutable_at(k, 3) = result.at<double>(E(k));
+        biases.mutable_at(k, 0) = result.at<double>(B(nav::bias_index(baro_config, k)));
+        biases.mutable_at(k, 1) = result.at<double>(R(nav::bias_index(range_config, k)));
+        biases.mutable_at(k, 0) = result.at<double>(A(nav::bias_index(azim_config, k)));
+        biases.mutable_at(k, 1) = result.at<double>(E(nav::bias_index(elev_config, k)));
     }
     
     py::dict out;

@@ -29,6 +29,8 @@ struct SensorConfig {
     Eigen::Matrix<double, 1, 1> R() const {
         return Eigen::Matrix<double, 1, 1>{sigma * sigma};
     }
+
+    bool is_rw() const {return (bias_rw != 0.0);}
 };
 
 struct RangeConfig : SensorConfig {

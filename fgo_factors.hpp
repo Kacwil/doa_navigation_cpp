@@ -10,6 +10,7 @@
 #include "helper.hpp"
 #include <cmath>
 #include <algorithm>
+#include <iostream>
 
 namespace fgo_factors {
     using Key = gtsam::Key;
@@ -150,12 +151,23 @@ namespace nav {
     enum class SensorType : std::int32_t {Imu = 0, Baro = 1, Range = 2, Azimuth = 3, Elevation = 4};
     enum class Status : std::int32_t {NotUsed = 0, Accepted = 1, Gated = 2, Skipped = 3};
 
+    // Constant biases (bias_rw == 0) use a single variable, at index 0.
+    inline int bias_index(const SensorConfig& sensor, int k) {
+        return sensor.is_rw() ? k : 0;
+    }
+
     struct FgoConfig {
         ImuConfig imu;
         SensorConfig baro;
         RangeConfig range;
         SensorConfig azim, elev;
         Vec3 antenna_ned;
+    };
+
+    struct SolveResult {
+        gtsam::Values values;
+        int iterations;
+        double final_error;
     };
 
     class Smoother {
@@ -171,7 +183,10 @@ namespace nav {
                 start_bias(B(0), config.baro);
                 start_bias(R(0), config.range);
                 start_bias(A(0), config.azim);
-                start_bias(E(0), config.elev);                
+                start_bias(E(0), config.elev);    
+                
+                params.setDiagonalDamping(true);
+                params.setRelativeErrorTol(1e-8);
             }
 
             void advance_grid(double dt, const Vec3& delta_p, const Vec3& delta_v) {
@@ -203,31 +218,35 @@ namespace nav {
 
                 // A non-existant measurement is NaN.
                 if (std::isfinite(baro)) {
-                    graph.emplace_shared<fgo_factors::BaroFactor>(X(current_idx), B(current_idx), baro, baro_noise);
+                    graph.emplace_shared<fgo_factors::BaroFactor>(X(current_idx), B(bias_index(config_.baro, current_idx)), baro, baro_noise);
                 }
                 if (std::isfinite(range)) {
                     // Placeholder uses the measurement to determine noise (should use prediction or two-pass solution)
                     const double sigma = config_.range.get_sigma_at_range(range);
                     const auto noise = gtsam::noiseModel::Isotropic::Sigma(1, sigma);
-                    graph.emplace_shared<fgo_factors::RangeFactor>(X(current_idx), R(current_idx), range, config_.antenna_ned, noise);
+                    graph.emplace_shared<fgo_factors::RangeFactor>(X(current_idx), R(bias_index(config_.baro, current_idx)), range, config_.antenna_ned, noise);
                 }
                 if (std::isfinite(azim)) {
-                    graph.emplace_shared<fgo_factors::AzimuthFactor>(X(current_idx), A(current_idx), azim, config_.antenna_ned, azim_noise);
+                    graph.emplace_shared<fgo_factors::AzimuthFactor>(X(current_idx), A(bias_index(config_.baro, current_idx)), azim, config_.antenna_ned, azim_noise);
                 }
                 if (std::isfinite(elev)) {
-                    graph.emplace_shared<fgo_factors::ElevationFactor>(X(current_idx), E(current_idx), elev, config_.antenna_ned, elev_noise);
+                    graph.emplace_shared<fgo_factors::ElevationFactor>(X(current_idx), E(bias_index(config_.baro, current_idx)), elev, config_.antenna_ned, elev_noise);
                 }
             }
 
-            gtsam::Values solve() {
-                return gtsam::LevenbergMarquardtOptimizer(graph, guess).optimize();
-            }
+        SolveResult solve() {
+            gtsam::LevenbergMarquardtOptimizer optimizer(graph, guess, params);
+            const gtsam::Values result = optimizer.optimize();
+            return {result, static_cast<int>(optimizer.iterations()), optimizer.error()};
+        }
 
         private:
             FgoConfig config_;
 
             gtsam::NonlinearFactorGraph graph;
+            gtsam::LevenbergMarquardtParams params;
             gtsam::Values guess;
+
             int current_idx = 0;
 
             const gtsam::SharedNoiseModel baro_noise = gtsam::noiseModel::Isotropic::Sigma(1, config_.baro.sigma);
@@ -247,10 +266,12 @@ namespace nav {
                 guess.insert(key, sensor.init_bias);
             }
 
-            void advance_bias(gtsam::Key key, gtsam::Key next_key, const SensorConfig& sensor, double dt) {
-                const auto walk = gtsam::noiseModel::Isotropic::Sigma(1, sensor.bias_rw * std::sqrt(dt));
-                graph.emplace_shared<gtsam::BetweenFactor<double>>(key, next_key, 0.0, walk);
-                guess.insert(next_key, sensor.init_bias);
+            void advance_bias(gtsam::Key key, gtsam::Key next_key, SensorConfig& sensor, double dt) {
+                if (sensor.is_rw()){
+                    const auto walk = gtsam::noiseModel::Isotropic::Sigma(1, sensor.bias_rw * std::sqrt(dt));
+                    graph.emplace_shared<gtsam::BetweenFactor<double>>(key, next_key, 0.0, walk);
+                    guess.insert(next_key, sensor.init_bias);
+                }
             }
 
     };

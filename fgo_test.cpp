@@ -34,7 +34,8 @@ int main() {
         fgo.apply_measurements_to_grid(1.0, NAN, NAN, NAN);
     }
 
-    const gtsam::Values result = fgo.solve();
+    const nav::SolveResult solve_result = fgo.solve();
+    const gtsam::Values& result = solve_result.values;
 
     for (int i{0}; i <= 10; i++) {
         const auto state = result.at<gtsam::Vector9>(X(i));
