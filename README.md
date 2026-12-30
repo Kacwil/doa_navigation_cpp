@@ -122,6 +122,15 @@ radians.
 | `bindings.cpp` | The Python module `nav_cpp` |
 | `jacobian_test.cpp`, `fgo_test.cpp` | Numerical check of the Jacobians, and a small smoother test |
 
+## Built with
+
+- [GTSAM](https://github.com/borglab/gtsam): factor graphs, Levenberg-Marquardt and iSAM2
+- [Eigen](https://eigen.tuxfamily.org): linear algebra
+- [pybind11](https://github.com/pybind/pybind11): Python bindings
+
+The online smoother uses the iSAM2 algorithm: M. Kaess et al., "iSAM2: Incremental smoothing and mapping using the
+Bayes tree", *The International Journal of Robotics Research*, 31(2), 2012.
+
 ## Limitations
 
 - No attitude estimation: accelerations must already be rotated to NED, with gravity removed.
